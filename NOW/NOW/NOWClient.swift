@@ -84,8 +84,8 @@ actor NOWClient {
         let _: APIEmpty = try await request("/v1/communities/\(community)/join", method: "POST", body: ["code":code])
     }
 
-    func createIntent(activity: String, subtype: String, minutes: Int, radius: Int, visibility: String, communityId: String?, latitude: Double, longitude: Double) async throws {
-        var body: [String:Any] = ["activity":activity,"subtype":subtype,"minutes":minutes,"startsIn":0,"radius":radius,"visibility":visibility,"location":["lat":latitude,"lon":longitude],"budget":1,"accessible":false]
+    func createIntent(activity: String, subtype: String, minutes: Int, radius: Int, visibility: String, communityId: String?, accessible: Bool, startsIn: Int, latitude: Double, longitude: Double) async throws {
+        var body: [String:Any] = ["activity":activity,"subtype":subtype,"minutes":minutes,"startsIn":startsIn,"radius":radius,"visibility":visibility,"location":["lat":latitude,"lon":longitude],"budget":1,"accessible":accessible]
         if let communityId { body["communityId"] = communityId }
         let _: [String:String] = try await request("/v1/intents", method: "POST", body: body, idempotency: true)
     }
