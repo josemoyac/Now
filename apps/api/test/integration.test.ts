@@ -15,8 +15,20 @@ async function demo(email:string){const result=email==='admin@now.demo'?await se
 async function createFor(account:typeof jose){await server.app.inject({method:'POST',url:'/v1/consents',headers:headers(account.accessToken),payload:{purpose:'location',granted:true}});const r=await server.app.inject({method:'POST',url:'/v1/intents',headers:headers(account.accessToken),payload:input(account.user)});expect(r.statusCode,r.body).toBe(200);return r.json<{intentId:string}>();}
 async function radar(account:typeof jose){const r=await server.app.inject({method:'GET',url:'/v1/radar',headers:headers(account.accessToken)});expect(r.statusCode,r.body).toBe(200);return r.json<RadarView>();}
 async function clearLive(uid:string){await db.tx(async q=>{const ms=await q.all<{id:string}>('SELECT m.id FROM matches m JOIN match_members mm ON mm.match_id=m.id WHERE mm.user_id=$1 AND m.state IN (\'PROPOSAL_PENDING\',\'PARTIALLY_ACCEPTED\',\'CONFIRMED\') AND mm.safety_exit=false',[uid]);for(const m of ms)await server.matching.safeExit(q,uid,m.id);await q.exec('UPDATE intents SET status=$1,lat=NULL,lon=NULL,cell_x=NULL,cell_y=NULL WHERE user_id=$2',['CANCELLED',uid]);});}
-beforeAll(async()=>{env.demo=true;env.production=false;db=await Database.open('pglite://:memory:');await migrate(db);await seed(db,true);await seedLiquidity(db);server=await buildApp(db,{workers:false});jose=await demo('jose@now.demo');ana=await demo('ana@now.demo');admin=await demo('admin@now.demo');for(const account of [jose,ana])await server.app.inject({method:'POST',url:'/v1/consents',headers:headers(account.accessToken),payload:{purpose:'location',granted:true}});});
-afterAll(async()=>{await server?.app.close();await db?.close();});
+const originalAdminPassword=env.demoAdminPassword;
+beforeAll(async()=>{env.demoAdminPassword=randomUUID();env.demo=true;env.production=false;db=await Database.open('pglite://:memory:');await migrate(db);await seed(db,true);await seedLiquidity(db);server=await buildApp(db,{workers:false});jose=await demo('jose@now.demo');ana=await demo('ana@now.demo');admin=await demo('admin@now.demo');for(const account of [jose,ana])await server.app.inject({method:'POST',url:'/v1/consents',headers:headers(account.accessToken),payload:{purpose:'location',granted:true}});});
+afterAll(async()=>{env.demoAdminPassword=originalAdminPassword;await server?.app.close();await db?.close();});
+it('erases the full location on pass, preserving available peers until expiry',async()=>{
+ const person=await demo('lucia@now.demo');
+ const {intentId}=await createFor(person);
+ const {match}=await radar(person);
+ expect(match?.state).toBe('PROPOSAL_PENDING');
+ await server.matching.respond(person.user.id,match!.id,'passed',randomUUID());
+ const rows=await db.tx(q=>q.all<{id:string;status:string;lat:number|null;lon:number|null;cell_x:number|null;cell_y:number|null}>(
+  'SELECT i.id,i.status,i.lat,i.lon,i.cell_x,i.cell_y FROM intents i JOIN match_members m ON m.intent_id=i.id WHERE m.match_id=$1',[match!.id]));
+ expect(rows.find(x=>x.id===intentId)).toMatchObject({status:'CANCELLED',lat:null,lon:null,cell_x:null,cell_y:null});
+ expect(rows.filter(x=>x.id!==intentId&&x.status==='SEARCHING'&&x.cell_x!==null)).toHaveLength(match!.size-1);
+});
 describe('activity subtype options',()=>{
  it('provides fallback choices when an older local database has empty options',async()=>{await db.tx(q=>q.exec("UPDATE activities SET options='[]'::jsonb WHERE id='food'"));const response=await server.app.inject({method:'GET',url:'/v1/config'});expect(response.statusCode,response.body).toBe(200);const food=response.json<{activities:{id:string;options:{id:string}[]}[]}>().activities.find(a=>a.id==='food');expect(food?.options.map(o=>o.id)).toContain('tapas');await db.tx(q=>q.exec("UPDATE activities SET options=$1::jsonb WHERE id='food'",[JSON.stringify([{id:'tapas',label:'Tapas',emoji:'🥘'}])]));});
 });
