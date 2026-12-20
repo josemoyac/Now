@@ -3,7 +3,7 @@
    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
       <PreActions>
          <ExecutionAction ActionType="Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
-            <ActionContent title="Iniciar API demo local" scriptText="&quot;$PROJECT_DIR/../scripts/xcode-start-api.sh&quot;&#10;">
+            <ActionContent title="Iniciar API demo local" scriptText="/bin/sh &quot;$PROJECT_DIR/../scripts/xcode-start-api.sh&quot;&#10;">
                <EnvironmentBuildable>
                   <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="4225D92330611D7500ED6D4E" BuildableName="NOW.app" BlueprintName="NOW" ReferencedContainer="container:NOW.xcodeproj"/>
                </EnvironmentBuildable>
