@@ -18,7 +18,7 @@ Requiere macOS o Linux, Node 22.13+ (se recomienda Node 24) y npm 10+. No requie
 
 ```bash
 cp .env.example .env
-./scripts/runtime.sh npm install
+./scripts/runtime.sh npm ci
 ./scripts/runtime.sh npm run db:migrate
 ./scripts/runtime.sh npm run db:seed
 ./scripts/runtime.sh npm run demo
@@ -54,13 +54,15 @@ El servidor falla de forma segura si `NODE_ENV=production` y faltan PostgreSQL, 
 ## Principios del producto
 
 - Solo mayores de 18 años; edad declarada en V1 y adaptador de verificación reforzada preparado.
-- La ubicación se solicita únicamente al activar el radar, se cuantiza y nunca se muestra a otras personas.
+- La ubicación se solicita al confirmar la búsqueda o al activar los avisos cercanos opcionales. Se guarda con precisión reducida y nunca se muestra a otras personas.
 - No hay perfiles públicos, feed, seguidores ni puntuaciones visibles. El chat es contextual y caduca 30 días después del encuentro para quienes asistieron.
 - Las propuestas caducan en 90 segundos; el chat se abre tras aceptación total y sigue disponible durante 30 días después del encuentro solo para asistentes.
 - Lugares públicos revisables, salida segura sin penalización, bloqueo y reporte contextual.
 - La métrica principal es `IRL Hours Created`, calculada con duración prevista y asistencia confirmada.
 
 Consulta [architecture.md](docs/architecture.md), [matching-engine.md](docs/matching-engine.md) y [privacy-and-safety.md](docs/privacy-and-safety.md) para las decisiones operativas.
+
+Los hallazgos de producto, cambios y pruebas de regresión se recogen en la [auditoría de NOW](docs/auditoria-now.md).
 
 El estado y tratamiento de avisos transitivos está documentado en [security-audit.md](docs/security-audit.md).
 

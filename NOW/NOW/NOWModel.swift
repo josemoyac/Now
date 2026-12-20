@@ -142,7 +142,7 @@ import CoreLocation
     func checkIn(_ id: String) async { await run { _ = try await client.checkIn(id); await refreshRadar() } }
     func safeExit(_ id: String) async { await run { try await client.safeExit(id); await refreshRadar() } }
     func completeDemo(_ id: String) async { await run { _ = try await client.completeDemo(id); user = try await client.me(); await refreshRadar() } }
-    func withdrawLocation() async { await run { try await client.withdrawLocation(); location.clear(); await refreshRadar() } }
+    func withdrawLocation() async { await run { try await client.withdrawLocation(); location.clear(); user?.preferences.interestAlerts = false; await refreshRadar() } }
     func setNotifications(_ enabled: Bool) async { await run { user = try await client.preferences(notifications: enabled) } }
     func saveInterests(_ interests: [String], subtypes: [String:[String]], alerts: Bool) async { defer { location.clear() }; if alerts && location.coordinate == nil { error = "Para avisarte de NOWs cercanos, activa tu ubicación aproximada primero."; return }; await run { user = try await client.saveInterests(interests, subtypes: subtypes, alerts: alerts, location: location.coordinate) } }
     func logout() async { await client.logoutRemote(); reset() }

@@ -2,6 +2,8 @@ import 'dotenv/config';
 import {test,expect,type Page} from '@playwright/test';
 async function choosePlan(page:Page,activity:string,subtype:string,duration:string){
  await page.getByRole('button',{name:'Ahora no',exact:true}).click();
+ await expect(page.getByRole('button',{name:activity,exact:true})).toBeVisible();
+ if(activity==='Tomar algo')await page.screenshot({path:'test-results/now-home-desktop.png',fullPage:true});
  await page.getByRole('button',{name:activity,exact:true}).click();
  await page.getByRole('button',{name:subtype,exact:true}).click();
  await page.getByRole('button',{name:duration,exact:true}).click();
@@ -36,6 +38,7 @@ test('mobile: preview, notification access, privacy and review before location',
  await page.getByRole('button',{name:/Mi comunidad.*Residencia del Sur/}).click();
  await expect(page.getByRole('dialog')).toContainText('En 15 min · 90 min');
  await expect(page.getByRole('dialog')).toContainText('Residencia del Sur · Lugar accesible');
+ await page.screenshot({path:'test-results/now-review-mobile.png',fullPage:true});
  await page.keyboard.press('Escape');
  await expect(page.getByRole('dialog')).toHaveCount(0);
  expect(requests).toEqual([]);
@@ -45,7 +48,7 @@ test('mobile: preview, notification access, privacy and review before location',
 test('demo José: intención → propuesta → VOY → confirmado → asistencia → cierre',async({page})=>{
  await page.goto('/');await expect(page.getByRole('heading',{name:/Estoy libre/})).toBeVisible();await page.screenshot({path:'test-results/now-landing-desktop.png',fullPage:true});
  await page.getByRole('button',{name:'Probar mi primer NOW'}).click();await expect(page.getByRole('heading',{name:'¿Qué te apetece, José?'})).toBeVisible();
- await page.screenshot({path:'test-results/now-home-desktop.png',fullPage:true});
+ 
  await choosePlan(page,'Tomar algo','Una cerveza','2 horas');
  await expect(page.getByRole('heading',{name:'Tomar algo. ¿NOW?'})).toBeVisible();await expect(page.getByText('Conocerás al grupo y el punto exacto cuando todos acepten.')).toBeVisible();
  await page.getByRole('button',{name:'VOY',exact:true}).click();await expect(page.getByRole('heading',{name:'Nos vemos fuera.'})).toBeVisible();await expect(page.getByText('PUNTO DE ENCUENTRO PÚBLICO')).toBeVisible();
@@ -68,10 +71,17 @@ test('alta OTP → verificar comunidad → intención → grupo confirmado',asyn
  await page.getByRole('button',{name:'Ajustes y privacidad',exact:true}).click();await page.getByRole('button',{name:'Eliminar mi cuenta',exact:true}).click();await page.getByLabel('Escribe ELIMINAR para confirmar').fill('ELIMINAR');await page.getByRole('button',{name:'Eliminar mi cuenta definitivamente'}).click();await expect(page.getByRole('heading',{name:/Estoy libre/})).toBeVisible();
 });
 test('vista móvil responde sin desbordar y permite cancelación',async({page})=>{
- await page.setViewportSize({width:390,height:844});await page.goto('/');await page.screenshot({path:'test-results/now-landing-mobile.png',fullPage:true});await page.getByRole('button',{name:'Entrar',exact:true}).click();await page.getByRole('button',{name:'Lucía',exact:true}).click();await choosePlan(page,'Estudiar','Ir a la biblioteca','1 hora');await expect(page.getByRole('button',{name:'VOY',exact:true})).toBeVisible();await page.screenshot({path:'test-results/now-proposal-mobile.png',fullPage:true});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);await page.getByRole('button',{name:'Ahora paso'}).click();await expect(page.getByRole('heading',{name:'Elige una actividad'})).toBeVisible();
+ await page.setViewportSize({width:390,height:844});await page.goto('/');await expect(page.getByRole('heading',{name:/Estoy libre/})).toBeVisible();await page.screenshot({path:'test-results/now-landing-mobile.png',fullPage:true});await page.getByRole('button',{name:'Entrar',exact:true}).click();await page.getByRole('button',{name:'Lucía',exact:true}).click();await choosePlan(page,'Estudiar','Ir a la biblioteca','1 hora');await expect(page.getByRole('button',{name:'VOY',exact:true})).toBeVisible();await page.screenshot({path:'test-results/now-proposal-mobile.png',fullPage:true});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);await page.getByRole('button',{name:'Ahora paso'}).click();await expect(page.getByRole('heading',{name:'Elige una actividad'})).toBeVisible();
 });
 test('admin: métricas y configuración auditada',async({page})=>{
  test.skip(!process.env.DEMO_ADMIN_PASSWORD,'Configura DEMO_ADMIN_PASSWORD para ejecutar la prueba de acceso admin local.');
- await page.goto('http://localhost:3102');await page.getByRole('textbox',{name:'Usuario'}).fill('admin');await page.getByLabel('Contraseña').fill(process.env.DEMO_ADMIN_PASSWORD||'');await page.getByRole('button',{name:'Entrar al panel'}).click();await expect(page.getByRole('heading',{name:'Resumen',exact:true})).toBeVisible();await page.getByRole('button',{name:'Funciones',exact:true}).click();const row=page.getByRole('row').filter({hasText:'surprise_mode'});await row.getByRole('button',{name:'Desactivar'}).click();await expect(row.getByRole('button',{name:'Activar'})).toBeVisible();await row.getByRole('button',{name:'Activar'}).click();await page.getByRole('button',{name:'Auditoría',exact:true}).click();await expect(page.getByRole('cell',{name:'flag.updated'}).first()).toBeVisible();
+ await page.goto('http://localhost:3102');await page.getByRole('textbox',{name:'Usuario'}).fill('admin');await page.getByLabel('Contraseña').fill(process.env.DEMO_ADMIN_PASSWORD||'');await page.getByRole('button',{name:'Entrar al panel'}).click();await expect(page.getByRole('heading',{name:'Resumen',exact:true})).toBeVisible();await page.getByRole('button',{name:'Actividades',exact:true}).click();
+ await page.getByRole('button',{name:'Nueva actividad'}).click();
+ const form=page.getByRole('dialog',{name:'Nueva actividad'});
+ await form.getByLabel('Identificador de actividad').fill('coffee');
+ await form.getByRole('button',{name:'Guardar cambios'}).click();
+ await expect(form.getByRole('alert')).toContainText('ya existe');
+ await form.getByRole('button',{name:'Cancelar'}).click();
+ await page.getByRole('button',{name:'Funciones',exact:true}).click();const row=page.getByRole('row').filter({hasText:'surprise_mode'});await row.getByRole('button',{name:'Desactivar'}).click();await expect(row.getByRole('button',{name:'Activar'})).toBeVisible();await row.getByRole('button',{name:'Activar'}).click();await page.getByRole('button',{name:'Auditoría',exact:true}).click();await expect(page.getByRole('cell',{name:'flag.updated'}).first()).toBeVisible();
 });
 
