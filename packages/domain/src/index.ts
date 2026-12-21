@@ -13,11 +13,56 @@ function visibilityAllows(a:Candidate,b:Candidate,g:Graph){const level=socialLev
 export function activityFit(a:string,b:string,activities:Activity[]){if(a===b)return 1;const x=activities.find(v=>v.id===a),y=activities.find(v=>v.id===b);return x?.compatible.includes(b)&&y?.compatible.includes(a)?0.75:0;}
 export function eligible(a:Candidate,b:Candidate,g:Graph,activities:Activity[],now:number){return a.userId!==b.userId&&[a,b].every(x=>x.status==='SEARCHING'&&x.accountStatus==='active'&&x.over18&&x.expires>now)&&a.country===b.country&&!g.blocks.has(pair(a.userId,b.userId))&&!g.riskPairs.has(pair(a.userId,b.userId))&&!!activityFit(a.activity,b.activity,activities)&&!(a.activity===b.activity&&a.subtype&&b.subtype&&a.subtype!==b.subtype)&&Math.min(a.end,b.end)-Math.max(a.start,b.start,now+config.travelMinutes*60000)>=config.minOverlapMinutes*60000&&distance(a.location,b.location)<=Math.min(a.radius,b.radius)&&visibilityAllows(a,b,g)&&visibilityAllows(b,a,g);}
 export function score(a:Candidate,b:Candidate,g:Graph,activities:Activity[]){const components={activity:activityFit(a.activity,b.activity,activities),time:Math.min(1,(Math.min(a.end,b.end)-Math.max(a.start,b.start))/7200000),distance:Math.max(0,1-distance(a.location,b.location)/Math.min(a.radius,b.radius)),reliability:(a.reliability+b.reliability)/200,social:socialLevel(a,b,g),practical:1-Math.abs(a.budget-b.budget)/3,novelty:g.metBefore.has(pair(a.userId,b.userId))?.3:1};const total=(Object.keys(components) as (keyof typeof components)[]).reduce((s,k)=>s+components[k]*config.weights[k],0);return {total,components};}
-/** Greedy max-min clique. Every pair must satisfy every hard constraint. */
-export function formGroup(anchor:Candidate,pool:Candidate[],g:Graph,activities:Activity[],now:number,size:number=config.preferredGroup){const group=[anchor];let candidates=pool.filter(c=>eligible(anchor,c,g,activities,now));while(group.length<Math.min(config.maxGroup,size)&&candidates.length){candidates.sort((a,b)=>Math.min(...group.map(x=>score(x,b,g,activities).total))-Math.min(...group.map(x=>score(x,a,g,activities).total))||a.id.localeCompare(b.id));const next=candidates.shift()!;if(group.every(x=>eligible(x,next,g,activities,now))&&Math.min(...group.map(x=>x.end),next.end)-Math.max(...group.map(x=>x.start),next.start,now+config.travelMinutes*60000)>=config.minOverlapMinutes*60000)group.push(next);candidates=candidates.filter(c=>group.every(x=>eligible(x,c,g,activities,now)));}return group.length>=config.minGroup?group:[];}
+/** Greedy max-min clique. Skip a high-scoring second member if they
+ * cannot form the minimum group with anyone else in the pool. */
+export function formGroup(anchor:Candidate,pool:Candidate[],g:Graph,activities:Activity[],now:number,size:number=config.preferredGroup){
+ const group=[anchor];
+ const compatible=(x:Candidate,y:Candidate)=>eligible(x,y,g,activities,now);
+ let candidates=pool.filter(c=>compatible(anchor,c));
+ while(group.length<Math.min(config.maxGroup,size)&&candidates.length){
+  const ranked=candidates.map(candidate=>({
+   candidate,
+   fit:Math.min(...group.map(x=>score(x,candidate,g,activities).total))
+  })).sort((a,b)=>b.fit-a.fit||a.candidate.id.localeCompare(b.candidate.id));
+  let added=false;
+  for(const [index,{candidate}] of ranked.entries()){
+   const remaining=ranked.slice(index+1).map(x=>x.candidate).filter(c=>compatible(candidate,c));
+   if(group.length+1+remaining.length<config.minGroup)continue;
+   group.push(candidate);
+   candidates=remaining;
+   added=true;
+   break;
+  }
+  if(!added)break;
+ }
+ return group.length>=config.minGroup?group:[];
+}
 export type Venue={id:string;name:string;location:Geo;activities:string[];public:boolean;safe:boolean;accessible:boolean;capacity:number;budget:number;rating:number;openHour:number;closeHour:number;timezone:string};
-function hourAt(ms:number,tz:string){return Number(new Intl.DateTimeFormat('en',{timeZone:tz,hour:'numeric',hourCycle:'h23'}).format(ms));}
-export function selectVenues(group:Candidate[],venues:Venue[],start:number,end:number){return venues.filter(v=>v.public&&v.safe&&v.capacity>=group.length&&group.every(c=>v.activities.includes(c.activity)||c.activity==='surprise')&&group.every(c=>(!c.accessible||v.accessible)&&v.budget<=c.budget&&distance(c.location,v.location)<=c.radius)).filter(v=>{const a=hourAt(start,v.timezone),b=hourAt(end,v.timezone);return v.openHour===v.closeHour||(v.openHour<v.closeHour?a>=v.openHour&&b<v.closeHour:a>=v.openHour||b<v.closeHour);}).map(v=>{const ds=group.map(c=>distance(c.location,v.location));return {venue:v,score:v.rating*100-Math.max(...ds)-.4*(Math.max(...ds)-Math.min(...ds))};}).sort((a,b)=>b.score-a.score||a.venue.id.localeCompare(b.venue.id)).slice(0,3).map(x=>x.venue);}
+/** Hours are local, integer and half-open. Check the entire window,
+ * including local midnight and clock changes. Plans last at most four hours. */
+export function openDuring(venue:Venue,start:number,end:number){
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>86400000)return false;
+ const {openHour:open,closeHour:close,timezone}=venue;
+ if(open===close)return true;
+ try{
+  const clock=new Intl.DateTimeFormat('en',{timeZone:timezone,hour:'numeric',hourCycle:'h23'});
+  const isOpen=(ms:number)=>{
+   const hour=Number(clock.format(ms));
+   return open<close ? hour>=open&&hour<close : hour>=open||hour<close;
+  };
+  if(!isOpen(start)||!isOpen(end-1))return false;
+  // Every local hour boundary for the supported markets, including DST.
+  const interval=15*60000;
+  for(let t=(Math.floor(start/interval)+1)*interval;t<end;t+=interval){
+   if(!isOpen(t))return false;
+  }
+  return true;
+ }catch(error){
+  if(error instanceof RangeError)return false;
+  throw error;
+ }
+}
+export function selectVenues(group:Candidate[],venues:Venue[],start:number,end:number){return venues.filter(v=>v.public&&v.safe&&v.capacity>=group.length&&group.every(c=>v.activities.includes(c.activity)||c.activity==='surprise')&&group.every(c=>(!c.accessible||v.accessible)&&v.budget<=c.budget&&distance(c.location,v.location)<=c.radius)).filter(v=>openDuring(v,start,end)).map(v=>{const ds=group.map(c=>distance(c.location,v.location));return {venue:v,score:v.rating*100-Math.max(...ds)-.4*(Math.max(...ds)-Math.min(...ds))};}).sort((a,b)=>b.score-a.score||a.venue.id.localeCompare(b.venue.id)).slice(0,3).map(x=>x.venue);}
 export function nextProposalState(state:MatchState,responses:string[],expires:number,now:number):MatchState{if(!['PROPOSAL_PENDING','PARTIALLY_ACCEPTED'].includes(state))return state;if(now>=expires)return 'EXPIRED';if(responses.includes('passed'))return 'CANCELLED';if(responses.length>=config.minGroup&&responses.every(x=>x==='accepted'))return 'CONFIRMED';return responses.includes('accepted')?'PARTIALLY_ACCEPTED':'PROPOSAL_PENDING';}
 /** Bayesian prior protects newcomers; safety exits never count as failures. */
 export function reliability(attended:number,accepted:number,lateCancels=0){return Math.round(100*(Math.max(0,attended)+8)/(Math.max(accepted,attended)+10+Math.max(0,lateCancels)*.5));}

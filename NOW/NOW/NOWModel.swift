@@ -54,7 +54,24 @@ import CoreLocation
     func prepareAppleSignIn() async { guard appleSignInEnabled else { return }; await run { appleChallenge = try await client.oidcNonce("apple") } }
     func signInApple(_ token: String, name: String?, birthDate: String?, country: String?, terms: Bool) async { guard let appleChallenge else { error = "Prepara de nuevo el acceso con Apple."; return }; await run { user = try await client.oidcLogin("apple", token: token, nonce: appleChallenge, displayName: name, birthDate: birthDate, country: country, terms: terms); self.appleChallenge = nil; challenge = nil; await refreshRadar(); startPolling() } }
     func verifyCode(_ code: String) async { guard let challenge else { return }; await run { user = try await client.verifyCode(challenge, code: code); self.challenge = nil; await refreshRadar(); startPolling() } }
-    func refreshRadar() async { guard user != nil else { return }; do { radar = try await client.radar(); let notes = try await client.notifications(); if !didLoadNotifications { knownNotificationIds = Set(notes.map(\.id)); didLoadNotifications = true } else { if let fresh = notes.first(where: { $0.kind == "interest" && !knownNotificationIds.contains($0.id) }) { latestInterestAlert = fresh.title }; knownNotificationIds.formUnion(notes.map(\.id)) } } catch { self.error = error.localizedDescription } }
+    private var radarVersion = 0
+    func refreshRadar() async {
+        guard let account = user?.id else { return }
+        radarVersion += 1
+        let version = radarVersion
+        do {
+            let next = try await client.radar()
+            guard user?.id == account, radarVersion == version, !Task.isCancelled else { return }
+            radar = next
+            let notes = try await client.notifications()
+            guard user?.id == account, radarVersion == version, !Task.isCancelled else { return }
+            if didLoadNotifications, let fresh = notes.first(where: { $0.kind == "interest" && !knownNotificationIds.contains($0.id) }) {
+                latestInterestAlert = fresh.title
+            }
+            knownNotificationIds = Set(notes.map(\.id))
+            didLoadNotifications = true
+        } catch { if user?.id == account && radarVersion == version && !Task.isCancelled { self.error = error.localizedDescription } }
+    }
     func loadCommunities() async { await run { communities = try await client.communities() } }
     func loadCommunityEvents(_ id: String) async { await run { communityEvents[id] = try await client.communityEvents(id) } }
     func loadProfile() async { await run { history = try await client.history(); people = try await client.people(); friendRequests = try await client.friendRequests(); user = try await client.me() } }
@@ -97,14 +114,25 @@ import CoreLocation
     }
     func removeAvatar() async { await run { user = try await client.avatar(nil) } }
     func join(_ id: String, code: String) async { await run { try await client.join(id, code: code); communities = try await client.communities(); user = try await client.me() } }
-    func requestLocation() async -> Bool { do { let granted = try await location.request(); if granted { try await client.consentLocation(true) }; return granted } catch is CancellationError { return false } catch { self.error = error.localizedDescription; return false } }
+    func requestLocation(demo: Bool = false) async -> Bool {
+        error = nil
+        guard let account = user?.id else { return false }
+        do {
+            if demo && isDemo { location.useDemoCampus() }
+            else { guard try await location.request() else { return false } }
+            guard account == user?.id else { location.clear(); return false }
+            try await client.consentLocation(true)
+            return account == user?.id
+        } catch { location.clear(); self.error = error.localizedDescription; return false }
+    }
 
-    func createIntent(activity: String, subtype: String, minutes: Int, radius: Int, visibility: String) async {
+    func createIntent(activity: String, subtype: String, minutes: Int, radius: Int, visibility: String, communityID: String?, accessible: Bool, startsIn: Int) async {
         guard let coordinate = location.coordinate else { error = "Activa la ubicación para entrar en el radar."; return }
-        let community = user?.communities.first(where: { $0.verified })?.id
+        defer { location.clear() }
+        let community = user?.communities.first(where: { $0.verified && $0.id == communityID })?.id
         if visibility == "community", community == nil { error = "Verifica una comunidad antes de usarla."; return }
         await run {
-            try await client.createIntent(activity: activity, subtype: subtype, minutes: minutes, radius: radius, visibility: visibility, communityId: visibility == "community" ? community : nil, latitude: coordinate.latitude, longitude: coordinate.longitude)
+            try await client.createIntent(activity: activity, subtype: subtype, minutes: minutes, radius: radius, visibility: visibility, communityId: visibility == "community" ? community : nil, accessible: accessible, startsIn: startsIn, latitude: coordinate.latitude, longitude: coordinate.longitude)
             await refreshRadar()
         }
     }
@@ -114,9 +142,9 @@ import CoreLocation
     func checkIn(_ id: String) async { await run { _ = try await client.checkIn(id); await refreshRadar() } }
     func safeExit(_ id: String) async { await run { try await client.safeExit(id); await refreshRadar() } }
     func completeDemo(_ id: String) async { await run { _ = try await client.completeDemo(id); user = try await client.me(); await refreshRadar() } }
-    func withdrawLocation() async { await run { try await client.withdrawLocation(); location.clear(); await refreshRadar() } }
+    func withdrawLocation() async { await run { try await client.withdrawLocation(); location.clear(); user?.preferences.interestAlerts = false; await refreshRadar() } }
     func setNotifications(_ enabled: Bool) async { await run { user = try await client.preferences(notifications: enabled) } }
-    func saveInterests(_ interests: [String], subtypes: [String:[String]], alerts: Bool) async { if alerts && location.coordinate == nil { error = "Para avisarte de NOWs cercanos, activa tu ubicación aproximada primero."; return }; await run { user = try await client.saveInterests(interests, subtypes: subtypes, alerts: alerts, location: location.coordinate) } }
+    func saveInterests(_ interests: [String], subtypes: [String:[String]], alerts: Bool) async { defer { location.clear() }; if alerts && location.coordinate == nil { error = "Para avisarte de NOWs cercanos, activa tu ubicación aproximada primero."; return }; await run { user = try await client.saveInterests(interests, subtypes: subtypes, alerts: alerts, location: location.coordinate) } }
     func logout() async { await client.logoutRemote(); reset() }
     func deleteAccount() async { await run { try await client.deleteAccount(); reset() } }
 
@@ -127,7 +155,24 @@ import CoreLocation
         controller.present(UIActivityViewController(activityItems: [text], applicationActivities: nil), animated: true)
     }
 
-    private func reset() { knownNotificationIds.removeAll(); didLoadNotifications = false; latestInterestAlert = nil; refreshTask?.cancel(); refreshTask = nil; user = nil; radar = nil; challenge = nil; history = []; conversations = []; directConversations = []; attendanceReviews = []; people = []; messages = [:]; location.clear() }
+    private func reset() {
+        radarVersion += 1
+        refreshTask?.cancel()
+        refreshTask = nil
+        typingTasks.values.forEach { $0.cancel() }
+        typingTasks.removeAll()
+        activeTypingChats.removeAll()
+        knownNotificationIds.removeAll()
+        didLoadNotifications = false
+        latestInterestAlert = nil
+        user = nil; radar = nil; challenge = nil; appleChallenge = nil
+        history = []; conversations = []; directConversations = []; attendanceReviews = []
+        people = []; friendRequests = []; communities = []; communityEvents = [:]
+        messages = [:]; typingPeople = [:]; publicProfiles = [:]
+        dismissedMatches.removeAll()
+        showSafety = false
+        location.clear()
+    }
     private func startPolling() { refreshTask?.cancel(); refreshTask = Task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(5)); await refreshRadar() } } }
     private func run(_ operation: () async throws -> Void) async { isBusy = true; error = nil; defer { isBusy = false }; do { try await operation() } catch { self.error = error.localizedDescription } }
 }
@@ -175,14 +220,14 @@ import CoreLocation
         continuation.resume(with: result)
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let coordinate = locations.last?.coordinate else { return }
+        guard continuation != nil, let coordinate = locations.last?.coordinate else { return }
         self.coordinate = coordinate; finish(.success(true))
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { finish(.failure(error)) }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse: if continuation != nil { manager.requestLocation() }
-        case .denied, .restricted: finish(.failure(NOWClientError.message("La ubicación está desactivada. Puedes permitirla en Ajustes.")))
+        case .denied, .restricted: coordinate = nil; finish(.failure(NOWClientError.message("La ubicación está desactivada. Puedes permitirla en Ajustes.")))
         default: break
         }
     }

@@ -124,21 +124,21 @@ private struct NOWHome: View {
     @State private var subtype = ""
     @State private var minutes = 120
     @State private var radius = 2_000
-    @State private var locationSheet = false
+
 
     var body: some View {
         ScrollView { VStack(alignment: .leading, spacing: 18) {
             Text("TU PRÓXIMO BUEN RATO").eyebrow()
             Text(model.radar?.match?.state == "CONFIRMED" ? "Ya tienes un NOW." : "¿Qué te apetece, \(model.user?.displayName.components(separatedBy: " ").first ?? "hoy")?").font(.largeTitle.bold()).tracking(-1.6)
-            Text("No hace falta tener un plan. Solo un poco de tiempo.").foregroundStyle(NOWTheme.muted)
+            Text("Grupos de 3 a 6 personas en lugares públicos.").foregroundStyle(NOWTheme.muted)
             if let match = model.radar?.match, !model.dismissedMatches.contains(match.id) { MatchCard(match: match) }
             else if let intent = model.radar?.intent { SearchingCard(intent: intent) }
-            else { IntentCard(step: $step, activity: $activity, subtype: $subtype, minutes: $minutes, radius: $radius, showLocation: $locationSheet) }
+            else { IntentCard(step: $step, activity: $activity, subtype: $subtype, minutes: $minutes, radius: $radius) }
             Text("✳ El mejor tiempo en NOW es el que pasas fuera.").font(.caption).foregroundStyle(NOWTheme.muted).frame(maxWidth: .infinity)
         }.padding(20) }
         .background(NOWTheme.paper).navigationTitle("NOW.").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button { model.showSafety = true } label: { Image(systemName: "shield.lefthalf.filled") }.accessibilityLabel("Centro de seguridad") }
-        .sheet(isPresented: $locationSheet) { LocationConsent { step = 1 } }
+
         .sheet(isPresented: $model.showSafety) { SafetyCenter() }
         .task { await model.refreshRadar() }.refreshable { await model.refreshRadar() }
     }
@@ -146,48 +146,96 @@ private struct NOWHome: View {
 
 private struct IntentCard: View {
     @EnvironmentObject private var model: NOWModel
-    @Binding var step: Int; @Binding var activity: String; @Binding var subtype: String; @Binding var minutes: Int; @Binding var radius: Int; @Binding var showLocation: Bool
+    @Binding var step: Int; @Binding var activity: String; @Binding var subtype: String; @Binding var minutes: Int; @Binding var radius: Int
+    @State private var accessible = false
+    @State private var startsIn = 0
+    private var verified: [CommunitySummary] { model.user?.communities.filter { $0.verified } ?? [] }
+    private func scope(_ title: String, _ detail: String, _ value: String, _ communityID: String? = nil) -> some View {
+        ScopeButton(title: title, detail: detail, value: value, step: $step, activity: activity, subtype: subtype, minutes: minutes, radius: radius, communityID: communityID, accessible: accessible, startsIn: startsIn)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack { Text("PASO \(step + 1) DE 4").eyebrow(); Spacer(); if step > 0 { Button("← Atrás") { step -= 1 } } }
-            Text(step == 0 ? "Todo empieza con un\n«me apetece…»" : step == 1 ? "¿Qué tipo de plan?" : step == 2 ? "¿Cuánto tiempo\ntienes para ti?" : "Buena compañía.\nA tu manera.").font(.title.bold())
+            ProgressView(value: Double(step + 1), total: 4).tint(NOWTheme.moss)
+            Text(["Elige una actividad", "¿Qué tipo de plan?", "¿Cuánto tiempo tienes?", "¿Con quién te apetece quedar?"][step]).font(.title.bold())
+            if step > 0, let selected = model.activities.first(where: { $0.id == activity }) {
+                Label(selected.options.first(where: { $0.id == subtype })?.label ?? selected.label, systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.bold()).foregroundStyle(NOWTheme.ink)
+            }
             if step == 0 {
-                LazyVGrid(columns: [.init(.flexible()),.init(.flexible()),.init(.flexible())], spacing: 10) {
+                LazyVGrid(columns: [.init(.adaptive(minimum: 92))], spacing: 10) {
                     ForEach(model.activities) { item in
-                        Button { activity = item.id; subtype = ""; model.location.coordinate == nil ? (showLocation = true) : (step = 1) } label: {
-                            VStack(alignment: .leading, spacing: 10) { Text(item.emoji).font(.title); Text(item.label).font(.caption.bold()).lineLimit(1) }.frame(maxWidth: .infinity, minHeight: 72, alignment: .leading).padding(11).background(NOWTheme.paper).clipShape(RoundedRectangle(cornerRadius: 14))
+                        Button { activity = item.id; subtype = ""; step = 1 } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Image(systemName: activitySymbol(item.id)).font(.title3).foregroundStyle(NOWTheme.ink)
+                                    .frame(width: 40, height: 40).background(NOWTheme.lime).clipShape(RoundedRectangle(cornerRadius: 13))
+                                Text(item.label).font(.subheadline.bold()).fixedSize(horizontal: false, vertical: true)
+                            }.frame(maxWidth: .infinity, minHeight: 82, alignment: .leading).padding(10).background(NOWTheme.paper).clipShape(RoundedRectangle(cornerRadius: 16))
                         }.foregroundStyle(NOWTheme.ink).accessibilityLabel(item.label)
                     }
                 }
                 Picker("Radio", selection: $radius) { Text("1 km").tag(1_000); Text("2 km").tag(2_000); Text("3 km").tag(3_000); Text("5 km").tag(5_000) }.pickerStyle(.segmented)
-                Label("Solo tú ves tu intención", systemImage: "lock.fill").font(.caption).foregroundStyle(NOWTheme.muted)
+                Toggle("Solo lugares accesibles", isOn: $accessible)
+                Label("Te pediremos la ubicación al activar el radar.", systemImage: "lock.fill").font(.footnote).foregroundStyle(NOWTheme.muted)
             } else if step == 1 {
                 ForEach(model.activities.first(where: { $0.id == activity })?.options ?? []) { option in
                     Button { subtype = option.id; step = 2 } label: { HStack { Text(option.emoji); Text(option.label).font(.headline); Spacer(); Image(systemName: "arrow.up.right") }.padding().background(NOWTheme.paper).clipShape(RoundedRectangle(cornerRadius: 14)) }.foregroundStyle(NOWTheme.ink)
                 }
             } else if step == 2 {
-                ForEach([(30,"30 min"),(60,"1 hora"),(120,"2 horas"),(240,"Toda la tarde")], id: \.0) { value, label in
+                Text("¿Cuándo empiezas?").font(.headline)
+                Picker("Inicio", selection: $startsIn) {
+                    Text("Ahora").tag(0)
+                    ForEach([15, 30, 60], id: \.self) { Text("+\($0) min").tag($0) }
+                }.pickerStyle(.segmented)
+                ForEach([(30,"30 min"),(60,"1 hora"),(90,"1 h 30 min"),(120,"2 horas"),(240,"4 horas")], id: \.0) { value, label in
                     Button { minutes = value; step = 3 } label: { HStack { Image(systemName: "clock"); Text(label).font(.headline); Spacer(); Image(systemName: "arrow.up.right") }.padding().background(NOWTheme.paper).clipShape(RoundedRectangle(cornerRadius: 14)) }.foregroundStyle(NOWTheme.ink)
                 }
             } else {
-                ScopeButton(title: "Mis amigos", detail: "La gente con la que ya conectas.", value: "friends", step: $step, activity: activity, subtype: subtype, minutes: minutes, radius: radius)
-                ScopeButton(title: "Amigos de amigos", detail: "Tu círculo, un poco más grande.", value: "fof", step: $step, activity: activity, subtype: subtype, minutes: minutes, radius: radius)
-                ScopeButton(title: "Mi comunidad", detail: model.user?.communities.first(where: { $0.verified })?.name ?? "Verifica tu comunidad para empezar.", value: "community", step: $step, activity: activity, subtype: subtype, minutes: minutes, radius: radius)
-                Text("\(minutes) minutos · \(radius / 1000) km · Tu intención desaparece al terminar.").font(.caption).foregroundStyle(NOWTheme.muted)
+                scope("Mis amigos", "Personas que ya conoces.", "friends")
+                scope("Amigos de amigos", "Tu círculo ampliado.", "fof")
+                ForEach(verified) { community in
+                    scope(community.name, "Comunidad verificada", "community", community.id)
+                }
+                if verified.isEmpty { Text("Verifica tu comunidad en la pestaña Comunidad para buscar allí.").font(.footnote) }
+                Text("\(minutes) min · \(radius / 1000) km · \(startsIn == 0 ? "Ahora" : "En \(startsIn) min")").font(.subheadline).foregroundStyle(NOWTheme.muted)
             }
         }.nowCard()
     }
 }
 
+private func activitySymbol(_ id: String) -> String {
+    let icons = ["coffee":"cup.and.saucer", "social":"wineglass", "food":"fork.knife", "sport":"sportscourt", "move":"figure.run", "walk":"figure.walk", "study":"book", "game":"gamecontroller", "music":"music.note", "surprise":"shuffle"]
+    return icons[id] ?? "sparkles"
+}
+
 private struct ScopeButton: View {
     @EnvironmentObject private var model: NOWModel
     let title: String, detail: String, value: String; @Binding var step: Int; let activity: String, subtype: String, minutes: Int, radius: Int
-    var body: some View { Button { Task { await model.createIntent(activity: activity, subtype: subtype, minutes: minutes, radius: radius, visibility: value); if model.radar?.intent != nil { step = 0 } } } label: { VStack(alignment: .leading, spacing: 5) { HStack { Text(title).font(.headline); Spacer(); Image(systemName: "arrow.up.right") }; Text(detail).font(.caption).foregroundStyle(NOWTheme.muted) }.padding().background(NOWTheme.paper).clipShape(RoundedRectangle(cornerRadius: 14)) }.foregroundStyle(NOWTheme.ink).disabled(model.isBusy) }
+    let communityID: String?
+    let accessible: Bool
+    let startsIn: Int
+    @State private var reviewing = false
+    var body: some View {
+        Button { reviewing = true } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack { Text(title).font(.headline); Spacer(); Image(systemName: "chevron.right") }
+                Text(detail).font(.subheadline).foregroundStyle(NOWTheme.muted)
+            }.padding().background(NOWTheme.paper).clipShape(RoundedRectangle(cornerRadius: 14))
+        }.foregroundStyle(NOWTheme.ink).disabled(model.isBusy)
+        .sheet(isPresented: $reviewing) {
+            LocationConsent(summary: "\(title) · \(minutes) min · \(radius / 1000) km") {
+                Task {
+                    await model.createIntent(activity: activity, subtype: subtype, minutes: minutes, radius: radius, visibility: value, communityID: communityID, accessible: accessible, startsIn: startsIn)
+                    if model.radar?.intent != nil || model.radar?.match != nil { step = 0 }
+                }
+            }
+        }
+    }
 }
 
 private struct SearchingCard: View {
     @EnvironmentObject private var model: NOWModel; let intent: IntentView
-    var body: some View { VStack(spacing: 18) { Text("TU INTENCIÓN ESTÁ EN EL AIRE").eyebrow(); RadarArtwork().frame(height: 240); Text("Buscando ese «¿y si…?»").font(.title2.bold()); Text(model.radar?.message ?? "Buscando un grupo compatible.").foregroundStyle(NOWTheme.muted).multilineTextAlignment(.center); Text("Hasta las \(intent.expiresAt.formattedTime) · \(intent.radius / 1000) km").font(.caption); Button("Cambiar actividad") { Task { await model.cancelIntent(intent.id) } }.buttonStyle(NOWSecondaryButton()) }.nowCard() }
+    var body: some View { VStack(spacing: 18) { Text("RADAR ACTIVO").eyebrow(); RadarArtwork().frame(height: 240); Text("Buscando grupo…").font(.title2.bold()); Text(model.radar?.message ?? "Buscando un grupo compatible.").foregroundStyle(NOWTheme.muted).multilineTextAlignment(.center); Text("Hasta las \(intent.expiresAt.formattedTime) · \(intent.radius / 1000) km").font(.caption); Button("Detener búsqueda") { Task { await model.cancelIntent(intent.id) } }.buttonStyle(NOWSecondaryButton()) }.nowCard() }
 }
 
 private struct MatchCard: View {
@@ -195,17 +243,29 @@ private struct MatchCard: View {
     var body: some View { VStack(spacing: 18) {
         Text(match.state == "CONFIRMED" ? "CONFIRMADO. AHORA, A VIVIR." : match.state == "COMPLETED" ? "UN RATO QUE CUENTA" : "HAY UN GRUPO QUE ENCAJA CONTIGO").eyebrow()
         Text(match.state == "COMPLETED" ? "✳" : match.activity.emoji).font(.system(size: 62)); Text(match.state == "CONFIRMED" ? "Nos vemos fuera." : match.state == "COMPLETED" ? "Un buen NOW." : "\(match.activity.label). ¿NOW?").font(.title.bold())
-        Text("\(match.size) personas · \(match.scheduledAt.formattedTime) · \(match.distance)").font(.caption).foregroundStyle(NOWTheme.muted)
+        Text("\(match.size) personas · \(match.scheduledAt.formattedTime) – \(match.endsAt.formattedTime) · \(match.distance)").font(.caption).foregroundStyle(NOWTheme.muted)
         if let venue = match.venue { VStack(alignment: .leading, spacing: 5) { Text("PUNTO DE ENCUENTRO PÚBLICO").eyebrow(); Text(venue.name).font(.headline); Text(venue.address).font(.caption).foregroundStyle(NOWTheme.muted); if match.isDemo { Text("Lugar ficticio de demostración").font(.caption2).foregroundStyle(NOWTheme.moss) } }.frame(maxWidth: .infinity, alignment: .leading).padding().background(NOWTheme.soft).clipShape(RoundedRectangle(cornerRadius: 14)) }
         else { Label("El grupo y el lugar exacto aparecen cuando todos aceptan.", systemImage: "lock.shield").font(.caption).foregroundStyle(NOWTheme.muted) }
         if match.state == "PROPOSAL_PENDING" || match.state == "PARTIALLY_ACCEPTED" {
-            if match.myResponse == "accepted" { ProgressView("Esperando al resto del grupo…") }
-            else { Button("VOY ↗") { Task { await model.respond(match.id, response: "accepted") } }.buttonStyle(NOWPrimaryButton()); Button("Ahora paso") { Task { await model.respond(match.id, response: "passed") } }.buttonStyle(NOWSecondaryButton()) }
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let seconds = max(0, Int(ceil(match.expiresAt.apiDate?.timeIntervalSince(context.date) ?? 0)))
+                VStack(spacing: 12) {
+                    ProgressView(value: Double(min(90, seconds)), total: 90).tint(NOWTheme.moss)
+                    Text("\(seconds) s · \(match.accepted)/\(match.size) aceptaciones").font(.headline.monospacedDigit())
+                    if seconds == 0 { Text("Tiempo agotado. Actualizando…") }
+                    else if match.myResponse == "accepted" { ProgressView("Esperando al resto del grupo…") }
+                    else {
+                        Button("VOY ↗") { Task { await model.respond(match.id, response: "accepted") } }.buttonStyle(NOWPrimaryButton())
+                        Button("Ahora paso") { Task { await model.respond(match.id, response: "passed") } }.buttonStyle(NOWSecondaryButton())
+                    }
+                }.disabled(model.isBusy)
+            }
+
         } else if match.state == "CONFIRMED" {
             Button(match.checkedIn ? "✓ Ya estás aquí" : "Estoy aquí") { Task { await model.checkIn(match.id) } }.buttonStyle(NOWPrimaryButton()).disabled(match.checkedIn)
             Button("Compartir encuentro") { model.share(match) }.buttonStyle(NOWSecondaryButton()); Button("Centro de seguridad") { model.showSafety = true }.buttonStyle(NOWSecondaryButton())
             if match.isDemo { Button("Demo: simular el final") { Task { await model.completeDemo(match.id) } }.font(.caption) }
-        } else if match.state == "COMPLETED" { Text("La asistencia se ha registrado. Tu fiabilidad se actualiza en privado.").foregroundStyle(NOWTheme.muted).multilineTextAlignment(.center); Button("Volver a Mi NOW →") { model.dismissedMatches.insert(match.id) }.buttonStyle(NOWPrimaryButton()) }
+        } else if match.state == "COMPLETED" { Text(match.checkedIn ? "Has registrado tu llegada." : "No consta tu llegada a este encuentro.").foregroundStyle(NOWTheme.muted).multilineTextAlignment(.center); Button("Volver a Mi NOW →") { model.dismissedMatches.insert(match.id) }.buttonStyle(NOWPrimaryButton()) }
         if match.chatOpen { NavigationLink("Chat de este NOW →", destination: ChatScreen(matchId: match.id, chatOpen: match.chatOpen)).buttonStyle(NOWSecondaryButton()) }
     }.nowCard() }
 }
@@ -519,18 +579,34 @@ private struct PrivacyScreen: View {
 }
 
 private struct LocationConsent: View {
-    @EnvironmentObject private var model: NOWModel; @Environment(\.dismiss) private var dismiss; let ready: () -> Void
-    var body: some View { VStack(spacing: 22) {
-        Image(systemName: "location.circle.fill").font(.system(size: 62)).foregroundStyle(NOWTheme.moss); Text("Cerca, sin localizarte.").font(.title.bold())
+    @EnvironmentObject private var model: NOWModel; @Environment(\.dismiss) private var dismiss; let summary: String; let ready: () -> Void
+    @State private var locating = false
+    var body: some View { ScrollView { VStack(spacing: 20) {
+        Image(systemName: "location.circle.fill").font(.system(size: 54)).foregroundStyle(NOWTheme.moss)
+        Text("¿Activamos el radar?").font(.title.bold())
+        Text(summary).font(.headline)
         Text("Al activar el radar, la app envía tus coordenadas al servidor para buscar NOWs cercanos. El servidor reduce su precisión y elimina la ubicación al terminar. No usamos ubicación en segundo plano.").foregroundStyle(NOWTheme.muted).multilineTextAlignment(.center)
-        Button("Usar mi ubicación →") { Task { if await model.requestLocation() { ready(); dismiss() } } }.buttonStyle(NOWPrimaryButton())
+        Button("Usar mi ubicación y buscar") { Task {
+            locating = true
+            defer { locating = false }
+            if await model.requestLocation() { ready(); dismiss() }
+        } }.buttonStyle(NOWPrimaryButton())
         if model.location.isDenied {
             Text("El permiso está desactivado. Puedes cambiarlo en Ajustes del iPhone.").font(.caption).foregroundStyle(NOWTheme.muted).multilineTextAlignment(.center)
             Button("Abrir Ajustes") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(NOWSecondaryButton())
         }
-        if model.isDemo { Button("Usar campus de demostración") { model.location.useDemoCampus(); ready(); dismiss() }.buttonStyle(NOWSecondaryButton()) }
+        if model.isDemo {
+            Button("Usar campus de demostración") { Task {
+                locating = true
+                defer { locating = false }
+                if await model.requestLocation(demo: true) { ready(); dismiss() }
+            } }.buttonStyle(NOWSecondaryButton())
+        }
+        if locating { ProgressView() }
+        if let message = model.error { Text(message).foregroundStyle(.red) }
+        Button("Volver al plan") { dismiss() }
         Text("Sin ubicación en segundo plano. Sin historial.").font(.caption).foregroundStyle(NOWTheme.muted)
-    }.padding(28).presentationDetents([.medium]) }
+    }.padding(24).disabled(locating) }.interactiveDismissDisabled(locating).presentationDetents([.large]) }
 }
 
 private struct SafetyCenter: View {
@@ -558,10 +634,12 @@ private struct SafetyCenter: View {
 
 private struct RadarArtwork: View {
     var body: some View { ZStack {
-        Circle().stroke(NOWTheme.moss.opacity(0.25)); Circle().stroke(NOWTheme.moss.opacity(0.25)).scaleEffect(0.68); Circle().stroke(NOWTheme.moss.opacity(0.25)).scaleEffect(0.36)
-        Circle().fill(NOWTheme.ink).frame(width: 66, height: 66).overlay(Text("n.").font(.system(size: 38, weight: .black, design: .rounded)).italic().foregroundStyle(NOWTheme.lime))
-        Text("☕").radarOrb().offset(x: -90, y: -65); Text("🍺").radarOrb().offset(x: 100, y: 18); Text("⚽").radarOrb().offset(x: -50, y: 100)
-    }.padding(18).accessibilityElement(children: .ignore).accessibilityLabel("Radar abstracto. Muestra posibilidades, no posiciones.") }
+        Circle().stroke(NOWTheme.lime.opacity(0.3)); Circle().stroke(NOWTheme.lime.opacity(0.3)).scaleEffect(0.68); Circle().stroke(NOWTheme.lime.opacity(0.3)).scaleEffect(0.36)
+        Circle().fill(NOWTheme.lime).frame(width: 66, height: 66).overlay(Text("n.").font(.system(size: 38, weight: .black, design: .rounded)).italic().foregroundStyle(NOWTheme.ink))
+        Image(systemName: "cup.and.saucer").radarOrb().offset(x: -80, y: -56)
+        Image(systemName: "music.note").radarOrb().offset(x: 86, y: 14)
+        Image(systemName: "figure.walk").radarOrb().offset(x: -44, y: 80)
+    }.padding(24).foregroundStyle(NOWTheme.ink).background(NOWTheme.ink).clipShape(RoundedRectangle(cornerRadius: 26)).accessibilityElement(children: .ignore).accessibilityLabel("Radar abstracto. Muestra posibilidades, no posiciones.") }
 }
 
 private extension View {

@@ -18,6 +18,10 @@ struct NOWTests {
     }
 
     @Test func formatsISOTime() {
-        #expect("2026-09-22T18:30:00.000Z".formattedTime.isEmpty == false)
+        let raw = "2026-09-22T18:30:00.000Z"
+        #expect(raw.apiDate != nil)
+        #expect(raw.apiDate == "2026-09-22T18:30:00Z".apiDate)
+        #expect(raw.formattedTime != raw)
+        #expect("invalid".apiDate == nil)
     }
 }

@@ -33,7 +33,24 @@ describe('group construction',()=>{
  it('records bounded explainable weighted components',()=>{const s=score(a,b,graph(),activities);expect(s.total).toBeGreaterThan(0);expect(s.total).toBeLessThanOrEqual(1);expect(s.components.social).toBe(.6);});
  it('hard filters withstand randomized blocks',()=>fc.assert(fc.property(fc.array(fc.integer({min:0,max:9}),{maxLength:20}),blocked=>{const g=graph();blocked.forEach(n=>g.blocks.add(pair('a','u'+n)));const group=formGroup(a,pool,g,activities,now);expect(group.every(c=>!blocked.includes(Number(c.userId.slice(1)))||c.userId==='a')).toBe(true);}))); 
 });
+it('skips a dead-end first choice without relaxing a block',()=>{
+ const g=graph();
+ g.friends.add(pair('a','b'));
+ g.blocks.add(pair('b','c'));
+ g.blocks.add(pair('b','d'));
+ const others=['c','d'].map(userId=>({...a,id:'intent-'+userId,userId}));
+ expect(formGroup(a,[b,...others],g,activities,now).map(x=>x.userId)).toEqual(['a','c','d']);
+});
 describe('venue engine',()=>{
+ it.each([
+  [20,2,23,3,true], [20,2,23,4,false], [20,2,19,3,false],
+  [20,2,1,2,false], [8,17,15,2,true], [8,17,15,3,false],
+  [10,9,8,3,false], [0,0,23,3,true]
+ ] as const)('checks local hours %i–%i, start %i, duration %i',(openHour,closeHour,hour,duration,expected)=>{
+  const start=Date.UTC(2026,0,4,hour);
+  const result=selectVenues([a,b],[{...venue,timezone:'UTC',openHour,closeHour}],start,start+duration*3600000);
+  expect(result.length>0).toBe(expected);
+ });
  it('selects a compatible public venue',()=>expect(selectVenues([a,b], [venue],now,now+3600000)[0].id).toBe('venue'));
  it.each([{public:false},{safe:false},{capacity:1},{budget:3},{activities:['study']},{location:{lat:40,lon:1}}])('rejects unsafe/incompatible venue %o',patch=>expect(selectVenues([a,b],[{...venue,...patch}],now,now+3600000)).toEqual([]));
  it('honors accessibility as a hard requirement',()=>expect(selectVenues([{...a,accessible:true},b],[{...venue,accessible:false}],now,now+3600000)).toEqual([]));

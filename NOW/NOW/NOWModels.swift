@@ -46,16 +46,13 @@ struct APIErrorBody: Codable { let code: String; let message: String }
 struct APIEmpty: Codable { let ok: Bool? }
 
 extension String {
-    var formattedTime: String {
+    var apiDate: Date? {
         let formatter = ISO8601DateFormatter()
-        guard let date = formatter.date(from: self) else { return self }
-        return date.formatted(date: .omitted, time: .shortened)
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: self) ?? ISO8601DateFormatter().date(from: self)
     }
-    var formattedDate: String {
-        let formatter = ISO8601DateFormatter()
-        guard let date = formatter.date(from: self) else { return self }
-        return date.formatted(date: .abbreviated, time: .omitted)
-    }
+    var formattedTime: String { apiDate?.formatted(date: .omitted, time: .shortened) ?? self }
+    var formattedDate: String { apiDate?.formatted(date: .abbreviated, time: .omitted) ?? self }
 }
 
 struct NOWNotification: Codable, Identifiable { let id: String; let kind: String; let title: String; let body: String; let read: Bool; let createdAt: String }
